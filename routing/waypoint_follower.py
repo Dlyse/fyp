@@ -65,7 +65,7 @@ PARAMS = {
     "accept_radius": 1.0,    # m
     "max_lead": 1.0,         # m, the carrot waits if the drone is further behind than this
     "land_at_end": True,
-    "rate_hz": 20.0,
+    "rate_hz": 30.0,
 
     # --- PX4 topics and logging ---
     "pos_topic": "/fmu/out/vehicle_local_position_v1",
@@ -91,13 +91,13 @@ PARAMS = {
     "height_band": 1.5,         # m, obstacles higher or lower than this are ignored
     "clear_time": 2.0,          # s, must stay clear this long before moving on
     "pause_time": 2.0,          # s, wait this long before going round
-    "give_up_time": 30.0,       # s, blocked this long -> recenter, then return home (RTH)
+    "give_up_time": 60.0,       # s, blocked this long -> recenter, then return home (RTH)
     
     # --- going round obstacles (a 'lane' = a sideways offset from the route line) ---
     "lane_step": 1,             # m between lanes
-    "max_offset": 10,           # m, furthest lane from the line (route corridor is ~5 m)
+    "max_offset": 15,           # m, furthest lane from the line (route corridor is ~5 m)
     "lat_speed": 0.8,           # m/s sideways
-    "pass_margin": 0.5,         # m, an obstacle must be this far behind before cutting back in
+    "pass_margin": 1.0,         # m, an obstacle must be this far behind before cutting back in
     "min_pass": 10.0,           # m, after starting a dodge, do not cut back to the line until this far along the route
     "left_bias": 0.2,           # m, tiny discount for going left. Only decides when left and right are about equal (0 = off)
     
@@ -109,31 +109,31 @@ PARAMS = {
     
     # --- moving obstacles ---
     "mv_enabled": True,         # False = treat everything as standing still (like version 4)
-    "mv_gate": 1.0,             # m, a new box this close to a known thing is the same thing
-    "mv_window": 1.8,           # s, speed is worked out from this many seconds of recent positions (v7: 1.8, sparse boxes)
+    "mv_gate": 1.8,             # m, a new box this close to a known thing is the same thing
+    "mv_window": 1.0,           # s, speed is worked out from this many seconds of recent positions (v7: 1.8, sparse boxes)
     "mv_speed_on": 0.6,         # m/s, faster than this for a moment = a moving obstacle
-    "mv_speed_off": 0.35,       # m/s, slower than this for a while = standing still again
+    "mv_speed_off": 0.3,        # m/s, slower than this for a while = standing still again
     "mv_min_updates": 3,        # times a thing must be seen before it can count as moving
     "mv_horizon": 4.0,          # s, how far ahead to predict
     "mv_body_half": 1.0,        # m, drone half-size used when predicting crashes with moving things (body_half_width is more cautious)
-    "mv_margin": 0.5,           # m, extra room kept around a moving obstacle
-    "mv_growth": 0.25,          # m per second, the extra room grows the further ahead we predict
+    "mv_margin": 0.6,           # m, extra room kept around a moving obstacle
+    "mv_growth": 0.7,           # m per second, the extra room grows the further ahead we predict
     "mv_memory_time": 1.5,      # s, keep predicting a moving obstacle this long after the cameras lose it
     "mv_trail_time": 2.0,       # s, positions this recent are kept out of the static scene and the memory
     "mv_brake_room": 1.0,       # m, extra room kept in front of the drone when moving, so it can stop before the safety margin
     "mv_fuse_gap": 0.5,         # m, boxes from the cameras closer than this are one thing seen from two sides
     "mv_probe_time": 4.0,       # s, a newly seen thing gets this long to show whether it moves before the drone detours around it (v7: 4 s, a sweeping thing is slow at the ends of its sweep)
     "mv_retreat_speed": 1.0,    # m/s, speed of backing away along the route (standoff, or about to be hit and no lane is safe) (0 = off)
-    "mv_search_speed": 1.5,     # m/s, a thing not seen for a moment may have moved this fast: widens the matching gate
+    "mv_search_speed": 2.5,     # m/s, a thing not seen for a moment may have moved this fast: widens the matching gate
     "standoff": 2.0,            # m, never hover closer than this to a standing obstacle ahead: back away
     "mv_standoff": 2.0,         # m, same for a moving obstacle / sway stripe: gap between the drone and its predicted box
     "vert_dz": 1.0,
     "vert_memory": 30.0,
     "vert_pad": 0.4,
-    "mv_probe_hold": 15.0,      # s, a thing seen fewer than 3 times keeps blocking the way this long after it was last seen
+    "mv_probe_hold": 5.0,       # s, a thing seen fewer than 3 times keeps blocking the way this long after it was last seen
     "mv_unconf_pad": 1.5,       # m, extra size (along the route) of the hold box around a thing not yet confirmed to stand still
     "mv_retreat_lat": 3.0,      # m, an unconfirmed thing counts for the STANDOFF only if its real box is this close to the drone (straight line)
-    "mv_probe_lat": 7.5,        # m, extra size SIDEWAYS of that hold box: an unconfirmed thing this far off the line may be about to cross it
+    "mv_probe_lat": 4,          # m, extra size SIDEWAYS of that hold box: an unconfirmed thing this far off the line may be about to cross it
     "jerk": 2.5,                # m/s^3, comfort limit on how fast the acceleration of the forward speed may change
     "decel_emergency": 2.5,     # m/s^2, braking limit in an emergency only (late detection, dodging); normal stops use decel
     "jerk_emergency": 8.0,      # m/s^3, same, while dodging a moving obstacle or backing away from something too close
@@ -153,10 +153,10 @@ PARAMS = {
     "mv_end_slack": 1.0,        # m, extra room at a sway stripe end that we have seen the thing turn round at
     "mv_replan_gap": 1.0,       # s, least time between two changes of the sideways move because of a moving obstacle
     "mv_settle_time": 12.0,     # s, a sideways mover is treated as a no-go stripe for this long after it is first seen
-    "mv_unknown_ext": 6.0,      # m, an end of a stripe we have not seen it turn round at is assumed to go on this far (v7: 6, was 60; 60 made every sweep wider than the cameras' reach unpassable. Raise it for more caution)
+    "mv_unknown_ext": 5.0,      # m, an end of a stripe we have not seen it turn round at is assumed to go on this far (v7: 6, was 60; 60 made every sweep wider than the cameras' reach unpassable. Raise it for more caution)
     "mv_sway_window": 20.0,     # s, for something that keeps turning round: everywhere it was this recently is no-go
     "mv_sway_memory": 30.0,     # s, keep a swaying (or new sideways) obstacle's no-go stripe this long after the cameras lose it
-    "mv_sway_calm": 6.0,        # s, a swaying obstacle must be slow this long before it counts as standing still
+    "mv_sway_calm": 10.0,       # s, a swaying obstacle must be slow this long before it counts as standing still
     "mv_hidden_back": 0.5,      # m, extra size on every moving obstacle (the cameras only see its near side)
     "evade_lat_speed": 1.5,     # m/s, sideways speed when dodging a moving obstacle (lat_speed is slower)
 
