@@ -687,7 +687,7 @@ def plan_vs_movers(preds, y_goal, v_nom, lat_v, hw, zh, horizon=4.0, ahead=0.0):
 
     # `ahead` adds extra room in front of the drone while it moves.
     for sc in (1.0, 0.75, 0.5, 0.25, 0.0):
-        if first_conflict(preds, y_goal, v_nom * sc, lat_v, hw, zh, horizon, ahead) is None:
+        if first_conflict(preds, y_goal, v_nom * sc, lat_v, hw, zh, horizon, ahead=ahead) is None:
             return sc, False
         
     return 0.0, True
