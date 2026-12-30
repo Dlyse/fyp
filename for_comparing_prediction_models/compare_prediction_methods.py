@@ -36,22 +36,55 @@ seen_pos = true_pos + rng.normal(0, 0.05, true_pos.shape)  # camera noise
 #################################################
 
 """
-Here lie the 5 methods we will be testing and comparing against each other, gladiator style >:)
-    1. Dead Reckoning (current)
-    2. Kalman Filter, constant velocity
-    3. Kalman Filter, constant acceleration
-    4. Interacting Multiple Model (IMM)
-    5. Gaussian Process Regression (GPR)
+From simplest to most complex, here lie the 7 methods we will be testing and comparing against each other, gladiator style >:)
+    1. Two-point Velocity
+    2. Dead Reckoning
+    3. Constant Turn Rate & Velocity (CTRV)
+    4. Kalman Filter, constant velocity
+    5. Kalman Filter, constant acceleration
+    6. Interacting Multiple Model (IMM)
+    7. Gaussian Process Regression (GPR)
 
-All 5 methods share 3 core functions:
+All methods share 3 core functions:
     1. reset(), which clears the method's memory for a new rosbag or a new object.
     2. update(), which updates the detected objects current positiwhich takes in one new detection and updates the method's estimate of the object's motion.
     3. predict(), which returns where the object could be dt seconds from the latest detection, without changing the stored estimate.
 """
 
+class two_point:
+    """
+    This method derives velocity from only the last 2 detections (change in position & change in time).
+    It then assumes the object carries on in a straight line at that velocity.
+
+    There's no smoothing, so any camera noise goes straight into the velocity.
+    """
+    def __init__(obj):
+        obj.reset()
+
+    def reset(obj):
+        obj.t = None
+        obj.pos = None
+
+        obj.vel = np.zeros(3)
+
+    def update(obj, t, pos):
+        pos = np.asarray(pos, float)
+
+        if obj.t is not None and t > obj.t:
+            obj.vel = (pos - obj.pos) / (t - obj.t)
+
+        obj.t, obj.pos = t, pos
+
+    def predict(obj, dt):
+        return obj.pos + obj.vel * dt
+
 class dead_reckoning:
     """
-    [insert explanation here]
+    Similarly to the 'two point' method above, Dead Reckoning also predicts a straight line at a steady velocity, but with a smoother velocity than two-point.
+
+    It fits a straight line through the last 1s of detections (the slope = velocity), then averages that with its previous velocity.
+
+    This makes it less jumpy, but a little slower to react when the object turns or stops.
     """
     def __init__(obj):
         obj.reset()
@@ -92,9 +125,90 @@ class dead_reckoning:
 
         return obj.pos + obj.vel * dt
 
+class CTRV:
+    """
+    For each prediction it makes, this method assumes that the object keeps its speed and keeps turning at the same rate.
+
+    To find the turn rate, it splits the last 1s of detections into an older and a newer half, then checks how much the direction changed between them.
+
+    Thus, its prediction is an arc that it thinks the object will take. If there are too few detections or the object is too slow, it just predicts a straight line instead.
+    """
+    def __init__(obj, window=1.0, min_speed=0.5, max_turn=2.0):
+        obj.window = window
+        obj.min_speed = min_speed
+        obj.max_turn = max_turn
+        obj.reset()
+
+    def reset(obj):
+        obj.pos = None
+        obj.vel = np.zeros(3)
+        obj.turn = 0
+        obj.history = []
+
+    def update(obj, t, pos):
+
+        # store in position history
+        pos = np.asarray(pos, float)
+        obj.pos = pos
+        obj.history.append((t, pos))
+
+        # discard times/positions older than the window above
+        obj.history = [h for h in obj.history if t - h[0] <= obj.window]
+
+        times = np.array([h[0] for h in obj.history]) - t
+        positions = np.array([h[1] for h in obj.history])
+
+        if len(times) < 3:
+            return
+
+        elif len(times) >= 3 and len(times) < 6:
+            obj.turn = 0.0
+            obj.vel = np.polyfit(times - times[0], positions, 1)[0]
+        
+        else:
+            half = len(times) // 2
+            v1 = np.polyfit(times[:half], positions[:half], 1)[0]     # older velocity
+            v2 = np.polyfit(times[half:], positions[half:], 1)[0]     # newer velocity
+            gap = times[half:].mean() - times[:half].mean()
+
+            obj.vel = v2
+            obj.turn = 0.0
+
+            # too slow = direction is mostly noise, so don't trust it
+            if min(np.hypot(v1[0], v1[1]), np.hypot(v2[0], v2[1])) > obj.min_speed:
+                change = np.arctan2(v2[1], v2[0]) - np.arctan2(v1[1], v1[0])
+                change = (change + np.pi) % (2 * np.pi) - np.pi       # keep within ±180°
+                obj.turn = np.clip(change / gap, -obj.max_turn, obj.max_turn)
+
+    def predict(obj, dt):
+
+        # null case
+        if obj.pos is None:
+            return None
+                
+        w = obj.turn
+        vx, vy, vz = obj.vel
+
+        # not turning: just go straight (also avoids dividing by zero)
+        if abs(w) < 0.001:
+            return obj.pos + obj.vel * dt
+
+        s, c = np.sin(w * dt), np.cos(w * dt)
+        
+        return obj.pos + np.array([(vx * s - vy * (1 - c)) / w,
+                                   (vx * (1 - c) + vy * s) / w,
+                                    vz * dt])
+
 class kalman_velo:
     """
-    [insert explanation here]
+    Assumes the object keeps a constant velocity, but also keeps track of how unsure it is about that.
+
+    For each detection, it:
+        --> Predicts where the object should be by now.
+        --> Compares that with where the camera actually saw it.
+        --> Corrects its position and velocity part of the way towards the detection.
+
+    How far it corrects (Kalman gain) depends on which it trusts more: its own prediction or the camera.
     """
     def __init__(obj, process_noise_std=2.0, measurement_noise_std=0.1):
         obj.process_noise_std = process_noise_std
@@ -310,8 +424,9 @@ class kalman_accel:
 
 class IMM:
     """
-    A combination of the 2 previous methods; essentially for each time step it compares kalman_velo and kalman_accel and just picks the most accurate one.
-
+    A combination of the 2 previous methods; essentially for each time step it compares
+    kalman_velo and kalman_accel and checks which filter fits better, and trusts that one more.
+    
     For each detection, it:
         --> Mixes the 2 filters' output.
         --> Update both filters with the detection.
@@ -536,7 +651,7 @@ def score(method, dt):
 #################### RUN THE CHECK LETS GO RAHHHHHHHHHHHHHH ####################
 ################################################################################
 
-methods = [dead_reckoning(), kalman_velo(), kalman_accel(), IMM(), GPR()]
+methods = [two_point(), dead_reckoning(), CTRV(), kalman_velo(), kalman_accel(), IMM(), GPR()]
 time_steps = [0.2, 0.5, 1, 2, 3]
 
 # Graph 1: error against how far ahead we predict
