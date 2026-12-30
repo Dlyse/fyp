@@ -536,29 +536,21 @@ def score(method, dt):
 #################### RUN THE CHECK LETS GO RAHHHHHHHHHHHHHH ####################
 ################################################################################
 
-# for method in [dead_reckoning(), kalman_velo(), kalman_accel(), IMM(), GPR()]:
-#     print("\n=============== " + type(method).__name__ + " ===============")
-#     for dt in [0.2, 0.5, 1, 2, 3]:
-#         print(f"\n{type(method).__name__}, {dt} s ahead")
-#         for name, value in score(method, dt).items():
-#             print(f"  {name}: {value:.2f}")
-# print("\n===========================================")
-
 methods = [dead_reckoning(), kalman_velo(), kalman_accel(), IMM(), GPR()]
-times_ahead = [0.2, 0.5, 1, 2, 3]
+time_steps = [0.2, 0.5, 1, 2, 3]
 
-# graph 1: error against how far ahead we predict
+# Graph 1: error against how far ahead we predict
 plt.figure()
 for method in methods:
-    worst = [score(method, dt)["95th percentile (m)"] for dt in times_ahead]
-    plt.plot(times_ahead, worst, marker="o", label=type(method).__name__)
-plt.plot(times_ahead, [0.6 + 0.7 * dt for dt in times_ahead], "k--", label="safety margin")
+    worst = [score(method, dt)["95th percentile (m)"] for dt in time_steps]
+    plt.plot(time_steps, worst, marker="o", label=type(method).__name__)
+plt.plot(time_steps, [0.6 + 0.7 * dt for dt in time_steps], "k--", label="safety margin")
 plt.xlabel("Seconds ahead")
 plt.ylabel("95th percentile error (m)")
 plt.legend()
 plt.savefig("error_vs_time.png", dpi=200)
 
-# graph 2: true path against what was predicted 1 s earlier
+# Graph 2: true path against what was predicted 1 s earlier
 dt = 1
 plt.figure()
 plt.plot(t, true_pos[:, 0], "k", label="true position")
