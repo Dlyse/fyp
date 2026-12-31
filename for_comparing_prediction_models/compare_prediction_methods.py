@@ -16,19 +16,48 @@ import matplotlib.pyplot as plt
 #############################################################
 
 """
-To simulate a fake path taken by an object in view at 8s per cycle, 10Hz
+To simulate a fake person walking around and a fake bird flying aroudn, both within the camera's FOV.
 
 Done in using just some numpy stuff
 
 Only used for simple testing, will eventually be replaced by proper test data (either derived from rosbags, or the rosbags themselves)
 """
 
-t = np.arange(0, 60, 0.1)
-true_pos = np.column_stack([3 * np.sin(2 * np.pi * t / 8),
-                            np.full_like(t, 10.0),
-                            np.full_like(t, 5.0)])
-rng = np.random.default_rng(0)
-seen_pos = true_pos + rng.normal(0, 0.05, true_pos.shape)  # camera noise
+def fake_person():
+    # walks 5 s, stops 2 s, turns 90 degrees left, repeat (ends up walking in a square)
+    t = np.arange(0, 56, 0.1)
+    speed = np.where(t % 7 < 4.999, 1.4, 0.0)
+    heading = np.radians(90) * (t // 7)
+
+    vel = np.column_stack([speed * np.cos(heading),
+                           speed * np.sin(heading),
+                           np.zeros_like(t)])
+
+    # people take about 0.5 s to stop or set off, so smooth the velocity a little
+    vel = np.column_stack([np.convolve(vel[:, k], np.ones(5) / 5, mode="same") for k in range(3)])
+
+    true_pos = np.array([-3.5, 8.0, 0.9]) + np.cumsum(vel * 0.1, axis=0)
+    turn_times = np.sort(np.concatenate([np.arange(5, 56, 7), np.arange(7, 56, 7)]))    # stops, then set-offs
+    return t, true_pos, turn_times
+
+
+def fake_bird():
+    # every 8 s: straight, wide left curve, straight, sharp right swerve, straight
+    t = np.arange(0, 56, 0.1)
+    c = np.round(t % 8, 1)              # time within the current cycle
+
+    turn = np.zeros_like(t)             # degrees per second
+    turn[(c >= 2) & (c < 4)] = 60       # wide curve: 120 degrees over 2 s
+    turn[(c >= 6) & (c < 6.5)] = -120   # swerve: 60 degrees in 0.5 s
+    heading = np.radians(np.cumsum(turn * 0.1))
+
+    speed = 6 + np.sin(2 * np.pi * t / 10)          # 5 to 7 m/s
+    climb = 0.8 * np.sin(2 * np.pi * t / 5)         # gently up and down
+
+    vel = np.column_stack([speed * np.cos(heading), speed * np.sin(heading), climb])
+    true_pos = np.array([-6.0, 12.0, 6.0]) + np.cumsum(vel * 0.1, axis=0)
+    turn_times = np.sort(np.concatenate([np.arange(s, 56, 8) for s in [2, 4, 6]]))
+    return t, true_pos, turn_times
 
 
 #################################################
@@ -653,32 +682,52 @@ def score(method, dt):
 
 methods = [two_point(), dead_reckoning(), CTRV(), kalman_velo(), kalman_accel(), IMM(), GPR()]
 time_steps = [0.2, 0.5, 1, 2, 3]
+objects = {"person": fake_person, "bird": fake_bird}
 
-# Graph 1: error against how far ahead we predict
-plt.figure()
-for method in methods:
-    worst = [score(method, dt)["95th percentile (m)"] for dt in time_steps]
-    plt.plot(time_steps, worst, marker="o", label=type(method).__name__)
-plt.plot(time_steps, [0.6 + 0.7 * dt for dt in time_steps], "k--", label="safety margin")
-plt.xlabel("Seconds ahead")
-plt.ylabel("95th percentile error (m)")
-plt.legend()
-plt.savefig("error_vs_time.png", dpi=200)
+for object_name, make_path in objects.items():
 
-# Graph 2: true path against what was predicted 1 s earlier
-dt = 1
-plt.figure()
-plt.plot(t, true_pos[:, 0], "k", label="true position")
-for method in methods:
-    method.reset()
-    guesses = []
-    for i in range(len(t)):
-        method.update(t[i], seen_pos[i])
-        guesses.append(method.predict(dt))
-    plt.plot(t + dt, np.array(guesses)[:, 0], label=type(method).__name__)
-plt.xlim(10, 26)
-plt.xlabel("Time (s)")
-plt.ylabel("x position (m)")
-plt.legend()
-plt.savefig("predicted_vs_true.png", dpi=200)
+    # score() reads these, so they get swapped for each object
+    t, true_pos, turn_times = make_path()
+    rng = np.random.default_rng(0)
+    seen_pos = true_pos + rng.normal(0, 0.05, true_pos.shape)  # camera noise
+
+    print(f"\n=============== {object_name} ===============")
+    results = {}
+    for dt in time_steps:
+        print(f"\n{dt}s ahead     margin%   95th  3 det  5 det  8 det     ms  turns    avg")
+        for method in methods:
+            name = type(method).__name__
+            results[name, dt] = score(method, dt)
+            print(f"{name:<15}" + "".join(f"{value:7.2f}" for value in results[name, dt].values()))
+
+    # graph 1: error against how far ahead we predict
+    plt.figure()
+    for method in methods:
+        name = type(method).__name__
+        plt.plot(time_steps, [results[name, dt]["95th percentile (m)"] for dt in time_steps], marker="o", label=name)
+    plt.plot(time_steps, [0.6 + 0.7 * dt for dt in time_steps], "k--", label="safety margin")
+    plt.title(object_name)
+    plt.xlabel("Seconds ahead")
+    plt.ylabel("95th percentile error (m)")
+    plt.legend()
+    plt.savefig(f"error_vs_time_{object_name}.png", dpi=200)
+
+    # graph 2: path from above, against what was predicted 1 s earlier
+    dt = 1
+    plt.figure()
+    plt.plot(true_pos[:160, 0], true_pos[:160, 1], "k", linewidth=3, label="true path")
+    for method in [dead_reckoning(), CTRV(), IMM(), GPR()]:
+        guesses = []
+        for i in range(150):
+            method.update(t[i], seen_pos[i])
+            guesses.append(method.predict(dt))
+        guesses = np.array(guesses)
+        plt.plot(guesses[10:, 0], guesses[10:, 1], label=type(method).__name__)
+    plt.title(f"{object_name}, predicted {dt}s earlier")
+    plt.xlabel("x (m)")
+    plt.ylabel("y (m)")
+    plt.axis("equal")
+    plt.legend()
+    plt.savefig(f"path_{object_name}.png", dpi=200)
+
 plt.show()
